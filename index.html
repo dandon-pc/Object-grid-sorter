@@ -194,3 +194,459 @@ h1 { font-size: 1.3rem; color: #e0e0e0; letter-spacing: 0.5px; }
   text-shadow: 0 1px 3px rgba(0,0,0,0.6);
   border-color: rgba(0,0,0,0.2);
 }
+.cell.placed:hover { border-color: rgba(255,255,255,0.3); }
+ 
+/* ── Controls ────────────────────────────────────────────── */
+.controls { display: flex; gap: 10px; }
+ 
+.btn-sort {
+  background: #4ecca3;
+  color: #0f0f1a;
+  border: none;
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background 0.15s;
+  white-space: nowrap;
+}
+.btn-sort:hover    { background: #3db892; }
+.btn-sort:disabled { opacity: 0.45; cursor: not-allowed; }
+ 
+.btn-clear {
+  background: #2a2a45;
+  color: #e94560;
+  border: 1px solid #e94560;
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.btn-clear:hover { background: #e94560; color: #fff; }
+ 
+/* ── Info panel ──────────────────────────────────────────── */
+.info-item {
+  font-size: 0.75rem;
+  color: #999;
+  margin-bottom: 7px;
+  line-height: 1.45;
+}
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+  font-size: 0.72rem;
+  color: #bbb;
+}
+.legend-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.legend-type {
+  font-size: 0.62rem;
+  color: #666;
+  margin-left: auto;
+}
+ 
+/* ── Status bar ──────────────────────────────────────────── */
+.status-bar {
+  background: #1a1a2e;
+  border-top: 1px solid #2a2a4a;
+  padding: 7px 16px;
+  font-size: 0.78rem;
+  flex-shrink: 0;
+}
+#status-msg { color: #4ecca3; }
+ 
+/* ── Sorting animation ───────────────────────────────────── */
+@keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.55; } }
+.sorting-anim { animation: pulse 0.75s ease-in-out infinite; }
+</style>
+</head>
+<body>
+ 
+<header>
+  <h1>Grid Object Sorter</h1>
+  <div class="eff-badge">
+    <span class="eff-label">Efficiency</span>
+    <span class="eff-val" id="eff-val">0</span>
+  </div>
+</header>
+ 
+<div class="layout">
+ 
+  <!-- Pool panel -->
+  <div class="panel pool-panel">
+    <div class="panel-title">Object Pool</div>
+    <div id="pool-list"></div>
+  </div>
+ 
+  <!-- Grid -->
+  <div class="grid-section">
+    <div class="grid-wrap">
+      <div id="grid"></div>
+    </div>
+    <div class="controls">
+      <button class="btn-sort" id="sort-btn">&#9654; Sort for Max Efficiency</button>
+      <button class="btn-clear" id="clear-btn">&#x2715; Clear</button>
+    </div>
+  </div>
+ 
+  <!-- Info panel -->
+  <div class="panel info-panel">
+    <div class="panel-title">How to Use</div>
+    <div class="info-item">&#9632; Click an active cell to deactivate it (and vice versa).</div>
+    <div class="info-item">&#9632; Use <strong>+</strong> / <strong>&#8722;</strong> to add or remove objects from the pool.</div>
+    <div class="info-item">&#9632; Click <strong>Sort</strong> to auto-place all pool objects for maximum efficiency.</div>
+    <div class="info-item">&#9632; <em>Efficiency</em> = total distinct main objects adjacent to each accessory object.</div>
+    <div style="margin:10px 0 8px; border-top:1px solid #2a2a4a;"></div>
+    <div class="panel-title">Legend</div>
+    <div id="legend"></div>
+  </div>
+ 
+</div>
+ 
+<div class="status-bar"><span id="status-msg">Ready — add objects to the pool and click Sort.</span></div>
+ 
+<script>
+'use strict';
+ 
+// ── Constants ────────────────────────────────────────────────────────────────
+ 
+const ROWS = 7, COLS = 5;
+ 
+// cells: [col_offset, row_offset] from top-left anchor
+const DEFS = {
+  MO1: { isMain:true,  name:'Main Obj 1', cells:[[0,0],[0,1]],                                                                                                    color:'#27ae60', label:'1×2'  },
+  MO2: { isMain:true,  name:'Main Obj 2', cells:[[0,0],[1,0],[0,1],[1,1]],                                                                                        color:'#2980b9', label:'2×2'  },
+  AO1: { isMain:false, name:'Acc Obj 1',  cells:[[0,0]],                                                                                                          color:'#e67e22', label:'1×1'  },
+  AO2: { isMain:false, name:'Acc Obj 2',  cells:[[0,0],[1,0]],                                                                                                    color:'#8e44ad', label:'2×1'  },
+  AO3: { isMain:false, name:'Acc Obj 3',  cells:[[0,0],[0,1]],                                                                                                    color:'#c0392b', label:'1×2'  },
+  AO4: { isMain:false, name:'Acc Obj 4',  cells:[[0,0],[1,0],[2,0],[3,0],[0,1],[1,1],[2,1],[3,1],[0,2],[1,2],[2,2],[3,2],[0,3],[1,3],[2,3],[3,3]],                 color:'#16a085', label:'4×4'  },
+  AO5: { isMain:false, name:'Acc Obj 5',  cells:[[0,0],[1,0],[0,1]],                                                                                              color:'#7f5539', label:'L'    },
+};
+ 
+// ── State ────────────────────────────────────────────────────────────────────
+ 
+let cellActive  = Array.from({length:ROWS}, () => Array(COLS).fill(true));
+let poolCounts  = Object.fromEntries(Object.keys(DEFS).map(k => [k, 0]));
+let placements  = [];   // [{id, type, row, col}]
+let nextId      = 1;
+let isSorting   = false;
+ 
+// ── Efficiency ───────────────────────────────────────────────────────────────
+ 
+function computeEfficiency(pls) {
+  const mainCells = new Map(); // "r,c" -> placement id
+  for (const p of pls) {
+    if (!DEFS[p.type].isMain) continue;
+    for (const [dc, dr] of DEFS[p.type].cells)
+      mainCells.set(`${p.row+dr},${p.col+dc}`, p.id);
+  }
+  let total = 0;
+  for (const p of pls) {
+    if (DEFS[p.type].isMain) continue;
+    const adj = new Set();
+    for (const [dc, dr] of DEFS[p.type].cells) {
+      const r = p.row+dr, c = p.col+dc;
+      for (const [nr, nc] of [[r-1,c],[r+1,c],[r,c-1],[r,c+1]]) {
+        const mid = mainCells.get(`${nr},${nc}`);
+        if (mid !== undefined) adj.add(mid);
+      }
+    }
+    total += adj.size;
+  }
+  return total;
+}
+ 
+// ── Sort algorithm ───────────────────────────────────────────────────────────
+ 
+function findOptimalPlacement(instances) {
+  const t0 = performance.now();
+  const TIMEOUT = 5000;
+ 
+  const mains = instances.filter(i =>  DEFS[i.type].isMain);
+  const accs  = instances.filter(i => !DEFS[i.type].isMain)
+                         .sort((a,b) => DEFS[b.type].cells.length - DEFS[a.type].cells.length);
+ 
+  // occ: null=empty-active, 'X'=inactive, else instance id
+  const occ = Array.from({length:ROWS}, (_,r) =>
+    Array.from({length:COLS}, (_,c) => cellActive[r][c] ? null : 'X')
+  );
+ 
+  let best = { placements:[], efficiency:0 };
+  let timedOut = false;
+ 
+  function canPlace(cells, r0, c0) {
+    for (const [dc, dr] of cells) {
+      const r = r0+dr, c = c0+dc;
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS || occ[r][c] !== null) return false;
+    }
+    return true;
+  }
+  function doPlace(inst, r0, c0) {
+    for (const [dc, dr] of DEFS[inst.type].cells) occ[r0+dr][c0+dc] = inst.id;
+  }
+  function doUnplace(inst, r0, c0) {
+    for (const [dc, dr] of DEFS[inst.type].cells) occ[r0+dr][c0+dc] = null;
+  }
+ 
+  // Greedy accessory placement on top of a fixed main arrangement
+  function greedyAccs(mainPls) {
+    // Build mainCells map from the placed mains (occ already reflects them)
+    const mainCells = new Map();
+    for (const p of mainPls)
+      for (const [dc, dr] of DEFS[p.type].cells)
+        mainCells.set(`${p.row+dr},${p.col+dc}`, p.id);
+ 
+    const placed = [];
+    for (const acc of accs) {
+      let bPos = null, bEff = -1;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (!canPlace(DEFS[acc.type].cells, r, c)) continue;
+          // Count distinct adjacent mains
+          const adj = new Set();
+          for (const [dc, dr] of DEFS[acc.type].cells) {
+            const cr = r+dr, cc = c+dc;
+            for (const [nr, nc] of [[cr-1,cc],[cr+1,cc],[cr,cc-1],[cr,cc+1]]) {
+              const mid = mainCells.get(`${nr},${nc}`);
+              if (mid !== undefined) adj.add(mid);
+            }
+          }
+          if (bPos === null || adj.size > bEff) { bEff = adj.size; bPos = [r, c]; }
+        }
+      }
+      if (bPos !== null) {
+        doPlace(acc, bPos[0], bPos[1]);
+        placed.push({id:acc.id, type:acc.type, row:bPos[0], col:bPos[1]});
+      }
+    }
+    // Restore occ (remove accs so next iteration starts clean)
+    for (const p of placed) doUnplace(p, p.row, p.col);
+    return placed;
+  }
+ 
+  // Backtrack over main objects; call greedyAccs at each leaf
+  function solveMains(idx, mainPls) {
+    if (timedOut) return;
+    if (performance.now() - t0 > TIMEOUT) { timedOut = true; return; }
+ 
+    if (idx === mains.length) {
+      const accPls = greedyAccs(mainPls);
+      const all = [...mainPls, ...accPls];
+      const eff = computeEfficiency(all);
+      if (eff > best.efficiency ||
+          (eff === best.efficiency && all.length > best.placements.length)) {
+        best = { placements: all.map(p => ({...p})), efficiency: eff };
+      }
+      return;
+    }
+ 
+    const inst = mains[idx];
+    for (let r = 0; r < ROWS && !timedOut; r++) {
+      for (let c = 0; c < COLS && !timedOut; c++) {
+        if (canPlace(DEFS[inst.type].cells, r, c)) {
+          doPlace(inst, r, c);
+          mainPls.push({id:inst.id, type:inst.type, row:r, col:c});
+          solveMains(idx+1, mainPls);
+          mainPls.pop();
+          doUnplace(inst, r, c);
+        }
+      }
+    }
+    // Also try skipping this main entirely
+    solveMains(idx+1, mainPls);
+  }
+ 
+  if (mains.length === 0) {
+    const accPls = greedyAccs([]);
+    best = { placements: accPls, efficiency: 0 };
+  } else {
+    solveMains(0, []);
+  }
+ 
+  return { ...best, timedOut };
+}
+ 
+// ── Render: grid ─────────────────────────────────────────────────────────────
+ 
+function renderGrid() {
+  const gridEl = document.getElementById('grid');
+  gridEl.innerHTML = '';
+ 
+  // Build cell → placement map
+  const cellMap = new Map();
+  for (const p of placements)
+    for (const [dc, dr] of DEFS[p.type].cells)
+      cellMap.set(`${p.row+dr},${p.col+dc}`, p);
+ 
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const el  = document.createElement('div');
+      el.className = 'cell';
+      const pl  = cellMap.get(`${r},${c}`);
+ 
+      if (!cellActive[r][c]) {
+        el.classList.add('inactive');
+        el.title = 'Inactive — click to activate';
+        el.addEventListener('click', () => toggleCell(r, c));
+      } else if (pl) {
+        el.classList.add('placed');
+        el.style.background = DEFS[pl.type].color;
+        // Show name only on the anchor cell (cells[0])
+        const [adc, adr] = DEFS[pl.type].cells[0];
+        if (pl.row+adr === r && pl.col+adc === c) el.textContent = DEFS[pl.type].name;
+      } else {
+        el.classList.add('active-empty');
+        el.title = 'Active — click to deactivate';
+        el.addEventListener('click', () => toggleCell(r, c));
+      }
+ 
+      gridEl.appendChild(el);
+    }
+  }
+ 
+  document.getElementById('eff-val').textContent = computeEfficiency(placements);
+}
+ 
+// ── Render: pool list ─────────────────────────────────────────────────────────
+ 
+function renderPool() {
+  const listEl = document.getElementById('pool-list');
+  listEl.innerHTML = '';
+ 
+  for (const [type, def] of Object.entries(DEFS)) {
+    const count = poolCounts[type];
+    const row = document.createElement('div');
+    row.className = 'obj-row';
+ 
+    const preview = document.createElement('div');
+    preview.className = 'obj-preview';
+    preview.style.background = def.color;
+    preview.textContent = def.label;
+ 
+    const info = document.createElement('div');
+    info.className = 'obj-info';
+    info.innerHTML = `<div class="obj-name">${def.name}</div>`
+                   + `<div class="obj-sub">${def.isMain ? 'Main' : 'Accessory'}</div>`;
+ 
+    const countEl = document.createElement('div');
+    countEl.className = 'obj-count';
+    countEl.textContent = count;
+ 
+    const btnMinus = document.createElement('button');
+    btnMinus.className = 'btn-pm btn-minus';
+    btnMinus.textContent = '−';
+    btnMinus.disabled = count === 0;
+    btnMinus.title = 'Remove from pool';
+    btnMinus.addEventListener('click', () => {
+      if (poolCounts[type] > 0) { poolCounts[type]--; renderPool(); renderGrid(); }
+    });
+ 
+    const btnPlus = document.createElement('button');
+    btnPlus.className = 'btn-pm btn-plus';
+    btnPlus.textContent = '+';
+    btnPlus.title = 'Add to pool';
+    btnPlus.addEventListener('click', () => { poolCounts[type]++; renderPool(); renderGrid(); });
+ 
+    row.append(preview, info, countEl, btnMinus, btnPlus);
+    listEl.appendChild(row);
+  }
+}
+ 
+// ── Render: legend ────────────────────────────────────────────────────────────
+ 
+function renderLegend() {
+  const el = document.getElementById('legend');
+  for (const [, def] of Object.entries(DEFS)) {
+    const item = document.createElement('div');
+    item.className = 'legend-row';
+    item.innerHTML =
+      `<div class="legend-swatch" style="background:${def.color}"></div>`
+    + `<span>${def.name}</span>`
+    + `<span class="legend-type">${def.label}</span>`;
+    el.appendChild(item);
+  }
+}
+ 
+// ── Actions ───────────────────────────────────────────────────────────────────
+ 
+function toggleCell(r, c) {
+  if (isSorting) return;
+  // Block toggle if a placed object occupies this cell
+  const occupied = placements.some(p =>
+    DEFS[p.type].cells.some(([dc, dr]) => p.row+dr === r && p.col+dc === c)
+  );
+  if (occupied) return;
+  cellActive[r][c] = !cellActive[r][c];
+  renderGrid();
+}
+ 
+function setStatus(msg) {
+  document.getElementById('status-msg').textContent = msg;
+}
+ 
+function clearPlacements() {
+  placements = [];
+  renderGrid();
+  setStatus('Cleared. Add objects to the pool and click Sort.');
+}
+ 
+async function handleSort() {
+  const total = Object.values(poolCounts).reduce((s, n) => s + n, 0);
+  if (total === 0) { setStatus('Pool is empty — add objects first.'); return; }
+ 
+  isSorting = true;
+  const sortBtn = document.getElementById('sort-btn');
+  sortBtn.disabled = true;
+  sortBtn.textContent = 'Sorting…';
+  sortBtn.classList.add('sorting-anim');
+  setStatus('Sorting — searching for optimal placement…');
+  placements = [];
+  renderGrid();
+ 
+  // Yield to browser so the UI updates before heavy computation
+  await new Promise(r => setTimeout(r, 60));
+ 
+  // Build instance list from pool counts
+  const instances = [];
+  for (const [type, count] of Object.entries(poolCounts))
+    for (let i = 0; i < count; i++)
+      instances.push({ id:`${type}_${nextId++}`, type });
+ 
+  const result = findOptimalPlacement(instances);
+  placements = result.placements;
+ 
+  const placed = result.placements.length;
+  const skipped = total - placed;
+  let msg = `Done — ${placed} of ${total} object${total!==1?'s':''} placed, efficiency ${result.efficiency}`;
+  if (skipped > 0) msg += ` (${skipped} couldn't fit)`;
+  if (result.timedOut) msg += ' — time limit reached, result may not be optimal';
+  setStatus(msg);
+ 
+  renderGrid();
+ 
+  isSorting = false;
+  sortBtn.disabled = false;
+  sortBtn.textContent = '▶ Sort for Max Efficiency';
+  sortBtn.classList.remove('sorting-anim');
+}
+ 
+// ── Init ──────────────────────────────────────────────────────────────────────
+ 
+document.getElementById('sort-btn').addEventListener('click', handleSort);
+document.getElementById('clear-btn').addEventListener('click', clearPlacements);
+ 
+renderPool();
+renderGrid();
+renderLegend();
+</script>
+</body>
+</html>
